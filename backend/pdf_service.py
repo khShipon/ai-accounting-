@@ -1,0 +1,719 @@
+"""
+Advanced PDF Generation Service using ReportLab
+Supports bilingual content (English/Bengali) and professional formatting
+"""
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter, A4
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.pdfgen import canvas
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from datetime import datetime
+import os
+import io
+
+class PDFGenerator:
+    def __init__(self):
+        self.styles = getSampleStyleSheet()
+        self.setup_custom_styles()
+    
+    def setup_custom_styles(self):
+        """Setup custom styles for different languages and purposes"""
+        # Institution header style
+        self.styles.add(ParagraphStyle(
+            name='InstitutionHeader',
+            parent=self.styles['Heading1'],
+            fontSize=18,
+            spaceAfter=6,
+            alignment=TA_CENTER,
+            textColor=colors.HexColor('#1e40af')
+        ))
+        
+        # Report title style
+        self.styles.add(ParagraphStyle(
+            name='ReportTitle',
+            parent=self.styles['Heading2'],
+            fontSize=14,
+            spaceAfter=12,
+            alignment=TA_CENTER,
+            textColor=colors.HexColor('#374151')
+        ))
+        
+        # Bengali text style
+        self.styles.add(ParagraphStyle(
+            name='BengaliText',
+            parent=self.styles['Normal'],
+            fontSize=10,
+            fontName='Helvetica',  # Will need Bengali font for production
+            alignment=TA_LEFT
+        ))
+        
+        # Table header style
+        self.styles.add(ParagraphStyle(
+            name='TableHeader',
+            parent=self.styles['Normal'],
+            fontSize=10,
+            textColor=colors.white,
+            alignment=TA_CENTER
+        ))
+
+    def create_header(self, story, institution_data, report_title, language='en'):
+        """Create professional header with institution details"""
+        # Institution name
+        institution_name = institution_data.get('institutionName', 'Institution Name')
+        if language == 'bn':
+            # For Bengali, we'll keep English name but add Bengali labels
+            header_text = f"<b>{institution_name}</b>"
+        else:
+            header_text = f"<b>{institution_name}</b>"
+        
+        story.append(Paragraph(header_text, self.styles['InstitutionHeader']))
+        
+        # Institution address
+        if institution_data.get('address'):
+            address_lines = institution_data['address'].split('\n')
+            for line in address_lines:
+                story.append(Paragraph(line.strip(), self.styles['Normal']))
+        
+        # Contact information
+        contact_info = []
+        if institution_data.get('phone'):
+            phone_label = "ফোন:" if language == 'bn' else "Phone:"
+            contact_info.append(f"{phone_label} {institution_data['phone']}")
+        if institution_data.get('website'):
+            website_label = "ওয়েবসাইট:" if language == 'bn' else "Website:"
+            contact_info.append(f"{website_label} {institution_data['website']}")
+        
+        if contact_info:
+            story.append(Paragraph(" | ".join(contact_info), self.styles['Normal']))
+        
+        story.append(Spacer(1, 20))
+        
+        # Horizontal line
+        story.append(Paragraph('<hr/>', self.styles['Normal']))
+        story.append(Spacer(1, 10))
+        
+        # Report title
+        if language == 'bn':
+            title_translations = {
+                'Trial Balance': 'ট্রায়াল ব্যালেন্স',
+                'Income Statement': 'আয়ের বিবৃতি',
+                'Balance Sheet': 'ব্যালেন্স শীট',
+                'Journal Entries': 'জার্নাল এন্ট্রি',
+                'Invoice': 'ইনভয়েস'
+            }
+            report_title = title_translations.get(report_title, report_title)
+        
+        story.append(Paragraph(f"<b>{report_title}</b>", self.styles['ReportTitle']))
+        
+        # Date and time
+        current_date = datetime.now()
+        date_label = "তারিখ:" if language == 'bn' else "As of:"
+        time_label = "সময়:" if language == 'bn' else "Generated on:"
+        
+        date_str = current_date.strftime("%B %d, %Y")
+        time_str = current_date.strftime("%I:%M:%S %p")
+        
+        story.append(Paragraph(f"{date_label} {date_str}", self.styles['Normal']))
+        story.append(Paragraph(f"{time_label} {time_str}", self.styles['Normal']))
+        story.append(Spacer(1, 20))
+
+    def create_footer(self, canvas, doc):
+        """Create footer with page numbers and branding"""
+        canvas.saveState()
+        
+        # Page number
+        page_num = canvas.getPageNumber()
+        canvas.setFont('Helvetica', 8)
+        canvas.drawRightString(letter[0] - 30, 30, f"Page {page_num}")
+        
+        # Branding
+        canvas.drawString(30, 30, "Generated by AI Accounting Guru")
+        
+        canvas.restoreState()
+
+    def generate_trial_balance_pdf(self, data, institution_data, language='en'):
+        """Generate Trial Balance PDF"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=30, bottomMargin=50)
+        story = []
+        
+        # Create header
+        self.create_header(story, institution_data, 'Trial Balance', language)
+        
+        # Prepare table data
+        if language == 'bn':
+            headers = ['অ্যাকাউন্টের নাম', 'ধরন', 'ডেবিট', 'ক্রেডিট']
+        else:
+            headers = ['Account Name', 'Type', 'Debit', 'Credit']
+        
+        table_data = [headers]
+        
+        # Add account data
+        for account in data.get('accounts', []):
+            row = [
+                account.get('accountName', ''),
+                account.get('accountType', ''),
+                f"${account.get('debit', 0):.2f}" if account.get('debit', 0) > 0 else '',
+                f"${account.get('credit', 0):.2f}" if account.get('credit', 0) > 0 else ''
+            ]
+            table_data.append(row)
+        
+        # Add totals row
+        total_label = 'মোট' if language == 'bn' else 'TOTAL'
+        totals_row = [
+            total_label,
+            '',
+            f"${data.get('totalDebits', 0):.2f}",
+            f"${data.get('totalCredits', 0):.2f}"
+        ]
+        table_data.append(totals_row)
+        
+        # Create table
+        table = Table(table_data, colWidths=[3*inch, 1.5*inch, 1*inch, 1*inch])
+        table.setStyle(TableStyle([
+            # Header styling
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            
+            # Body styling
+            ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+            ('FONTSIZE', (0, 1), (-1, -2), 9),
+            ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),  # Right align numbers
+            
+            # Totals row styling
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#f3f4f6')),
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            
+            # Grid
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ]))
+        
+        story.append(table)
+        
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def generate_comprehensive_journal_report(self, entries, institution_info=None, language='en'):
+        """Generate comprehensive journal entries report with full metadata"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=72, leftMargin=72,
+                              topMargin=72, bottomMargin=18)
+
+        story = []
+
+        # Institution header
+        if institution_info:
+            self.create_header(story, institution_info, 'Comprehensive Journal Report', language)
+
+        # Report title
+        title_text = "Comprehensive Journal Entries Report" if language == 'en' else "সম্পূর্ণ জার্নাল এন্ট্রি রিপোর্ট"
+        title = Paragraph(title_text, self.styles['ReportTitle'])
+        story.append(title)
+        story.append(Spacer(1, 12))
+
+        # Report metadata
+        story.extend(self._add_report_metadata(entries, language))
+
+        # Summary statistics
+        story.extend(self._add_summary_statistics(entries, language))
+
+        # Detailed entries with all metadata
+        story.extend(self._add_detailed_entries(entries, language))
+
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def generate_income_statement_pdf(self, data, institution_data, language='en'):
+        """Generate Income Statement PDF"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=30, bottomMargin=50)
+        story = []
+        
+        # Create header
+        self.create_header(story, institution_data, 'Income Statement', language)
+        
+        # Prepare table data
+        table_data = []
+        
+        # Revenue section
+        if language == 'bn':
+            table_data.append(['আয়', '', ''])
+        else:
+            table_data.append(['REVENUE', '', ''])
+        
+        # Handle both 'revenue' and 'revenues' keys for compatibility
+        revenues = data.get('revenues', data.get('revenue', []))
+        for item in revenues:
+            account_name = item.get('account', item.get('accountName', ''))
+            amount = item.get('amount', item.get('balance', 0))
+            table_data.append([f"  {account_name}", '', f"${amount:.2f}"])
+        
+        total_revenue_label = 'মোট আয়' if language == 'bn' else 'Total Revenue'
+        table_data.append([total_revenue_label, '', f"${data.get('totalRevenue', 0):.2f}"])
+        table_data.append(['', '', ''])
+        
+        # Expenses section
+        if language == 'bn':
+            table_data.append(['ব্যয়', '', ''])
+        else:
+            table_data.append(['EXPENSES', '', ''])
+        
+        # Handle both 'expense' and 'expenses' keys for compatibility
+        expenses = data.get('expenses', [])
+        for item in expenses:
+            account_name = item.get('account', item.get('accountName', ''))
+            amount = item.get('amount', item.get('balance', 0))
+            table_data.append([f"  {account_name}", '', f"${amount:.2f}"])
+        
+        total_expenses_label = 'মোট ব্যয়' if language == 'bn' else 'Total Expenses'
+        table_data.append([total_expenses_label, '', f"${data.get('totalExpenses', 0):.2f}"])
+        table_data.append(['', '', ''])
+        
+        # Net Income
+        net_income_label = 'নিট আয়' if language == 'bn' else 'NET INCOME'
+        table_data.append([net_income_label, '', f"${data.get('netIncome', 0):.2f}"])
+        
+        # Create table
+        table = Table(table_data, colWidths=[4*inch, 1*inch, 1.5*inch])
+        table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (2, 0), (2, -1), 'RIGHT'),
+            ('FONTNAME', (0, 0), (0, 0), 'Helvetica-Bold'),  # Revenue header
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),  # Net Income
+            ('LINEBELOW', (0, -1), (-1, -1), 2, colors.black),
+        ]))
+        
+        story.append(table)
+        
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def generate_balance_sheet_pdf(self, data, institution_data, language='en'):
+        """Generate Balance Sheet PDF"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=30, bottomMargin=50)
+        story = []
+        
+        # Create header
+        self.create_header(story, institution_data, 'Balance Sheet', language)
+        
+        # Prepare table data
+        table_data = []
+        
+        # Assets section
+        if language == 'bn':
+            table_data.append(['সম্পদ', '', ''])
+        else:
+            table_data.append(['ASSETS', '', ''])
+        
+        for item in data.get('assets', []):
+            table_data.append([f"  {item.get('accountName', '')}", '', f"${item.get('balance', 0):.2f}"])
+        
+        total_assets_label = 'মোট সম্পদ' if language == 'bn' else 'Total Assets'
+        table_data.append([total_assets_label, '', f"${data.get('totalAssets', 0):.2f}"])
+        table_data.append(['', '', ''])
+        
+        # Liabilities section
+        if language == 'bn':
+            table_data.append(['দায়', '', ''])
+        else:
+            table_data.append(['LIABILITIES', '', ''])
+        
+        for item in data.get('liabilities', []):
+            table_data.append([f"  {item.get('accountName', '')}", '', f"${item.get('balance', 0):.2f}"])
+        
+        total_liabilities_label = 'মোট দায়' if language == 'bn' else 'Total Liabilities'
+        table_data.append([total_liabilities_label, '', f"${data.get('totalLiabilities', 0):.2f}"])
+        table_data.append(['', '', ''])
+        
+        # Equity section
+        if language == 'bn':
+            table_data.append(['ইক্যুইটি', '', ''])
+        else:
+            table_data.append(['EQUITY', '', ''])
+        
+        for item in data.get('equity', []):
+            table_data.append([f"  {item.get('accountName', '')}", '', f"${item.get('balance', 0):.2f}"])
+        
+        total_equity_label = 'মোট ইক্যুইটি' if language == 'bn' else 'Total Equity'
+        table_data.append([total_equity_label, '', f"${data.get('totalEquity', 0):.2f}"])
+        table_data.append(['', '', ''])
+        
+        # Total Liabilities + Equity
+        total_lib_equity_label = 'মোট দায় + ইক্যুইটি' if language == 'bn' else 'TOTAL LIABILITIES + EQUITY'
+        total_lib_equity = float(data.get('totalLiabilities', 0)) + float(data.get('totalEquity', 0))
+        table_data.append([total_lib_equity_label, '', f"${total_lib_equity:.2f}"])
+        
+        # Create table
+        table = Table(table_data, colWidths=[4*inch, 1*inch, 1.5*inch])
+        table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (2, 0), (2, -1), 'RIGHT'),
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('LINEBELOW', (0, -1), (-1, -1), 2, colors.black),
+        ]))
+        
+        story.append(table)
+        
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def generate_invoice_pdf(self, invoice_data, institution_data, language='en'):
+        """Generate Invoice PDF"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=30, bottomMargin=50)
+        story = []
+
+        # Create header with institution info
+        self.create_header(story, institution_data, 'Invoice', language)
+
+        # Invoice details section
+        story.append(Spacer(1, 20))
+
+        # Invoice number and dates
+        invoice_details = [
+            ['Invoice Number:', invoice_data.get('invoiceNumber', '')],
+            ['Invoice Date:', invoice_data.get('invoiceDate', '')],
+            ['Due Date:', invoice_data.get('dueDate', '')]
+        ]
+
+        details_table = Table(invoice_details, colWidths=[2*inch, 2*inch])
+        details_table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
+            ('ALIGN', (1, 0), (1, -1), 'LEFT'),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ]))
+        story.append(details_table)
+        story.append(Spacer(1, 20))
+
+        # Bill To section
+        bill_to_label = 'বিল প্রাপক:' if language == 'bn' else 'Bill To:'
+        story.append(Paragraph(bill_to_label, getSampleStyleSheet()['Heading3']))
+        story.append(Spacer(1, 10))
+
+        customer_info = []
+        if invoice_data.get('customerName'):
+            customer_info.append(invoice_data['customerName'])
+        if invoice_data.get('customerAddress'):
+            customer_info.append(invoice_data['customerAddress'])
+        if invoice_data.get('customerEmail'):
+            customer_info.append(f"Email: {invoice_data['customerEmail']}")
+        if invoice_data.get('customerPhone'):
+            customer_info.append(f"Phone: {invoice_data['customerPhone']}")
+
+        for info in customer_info:
+            story.append(Paragraph(info, getSampleStyleSheet()['Normal']))
+
+        story.append(Spacer(1, 20))
+
+        # Items table
+        items_label = 'পণ্য/সেবা বিবরণ' if language == 'bn' else 'Items'
+        story.append(Paragraph(items_label, getSampleStyleSheet()['Heading3']))
+        story.append(Spacer(1, 10))
+
+        # Table headers
+        if language == 'bn':
+            table_data = [['বিবরণ', 'পরিমাণ', 'একক মূল্য', 'মোট']]
+        else:
+            table_data = [['Description', 'Quantity', 'Unit Price', 'Total']]
+
+        # Add items
+        subtotal = 0
+        for item in invoice_data.get('items', []):
+            quantity = float(item.get('quantity', 0))
+            unit_price = float(item.get('unitPrice', 0))
+            total = quantity * unit_price
+            subtotal += total
+
+            table_data.append([
+                item.get('description', ''),
+                str(quantity),
+                f"${unit_price:.2f}",
+                f"${total:.2f}"
+            ])
+
+        # Create items table
+        items_table = Table(table_data, colWidths=[3*inch, 1*inch, 1.5*inch, 1.5*inch])
+        items_table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
+            ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+        ]))
+        story.append(items_table)
+        story.append(Spacer(1, 20))
+
+        # Totals section
+        tax_rate = float(invoice_data.get('taxRate', 0))
+        discount = float(invoice_data.get('discountAmount', 0))
+        tax_amount = (subtotal * tax_rate) / 100
+        grand_total = subtotal + tax_amount - discount
+
+        totals_data = []
+
+        if language == 'bn':
+            totals_data = [
+                ['উপমোট:', f"${subtotal:.2f}"],
+                [f'কর ({tax_rate}%):', f"${tax_amount:.2f}"],
+                ['ছাড়:', f"${discount:.2f}"],
+                ['সর্বমোট:', f"${grand_total:.2f}"]
+            ]
+        else:
+            totals_data = [
+                ['Subtotal:', f"${subtotal:.2f}"],
+                [f'Tax ({tax_rate}%):', f"${tax_amount:.2f}"],
+                ['Discount:', f"${discount:.2f}"],
+                ['Grand Total:', f"${grand_total:.2f}"]
+            ]
+
+        totals_table = Table(totals_data, colWidths=[4*inch, 2*inch])
+        totals_table.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (-1, -2), 'Helvetica'),
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+            ('ALIGN', (0, 0), (0, -1), 'RIGHT'),
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LINEBELOW', (0, -1), (-1, -1), 2, colors.black),
+        ]))
+        story.append(totals_table)
+        story.append(Spacer(1, 30))
+
+        # Notes and Terms
+        if invoice_data.get('notes'):
+            notes_label = 'নোট:' if language == 'bn' else 'Notes:'
+            story.append(Paragraph(notes_label, getSampleStyleSheet()['Heading4']))
+            story.append(Paragraph(invoice_data['notes'], getSampleStyleSheet()['Normal']))
+            story.append(Spacer(1, 15))
+
+        if invoice_data.get('termsConditions'):
+            terms_label = 'শর্তাবলী:' if language == 'bn' else 'Terms & Conditions:'
+            story.append(Paragraph(terms_label, getSampleStyleSheet()['Heading4']))
+            story.append(Paragraph(invoice_data['termsConditions'], getSampleStyleSheet()['Normal']))
+
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def generate_journal_pdf(self, data, institution_data, language='en'):
+        """Generate Journal Entries PDF"""
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=30, bottomMargin=50)
+        story = []
+
+        # Create header
+        self.create_header(story, institution_data, 'Journal Entries', language)
+
+        # Check if data is a list (journal entries) or has entries property
+        entries = data if isinstance(data, list) else data.get('entries', [])
+
+        if not entries:
+            # No entries message with better styling
+            no_data_msg = 'কোন জার্নাল এন্ট্রি পাওয়া যায়নি।' if language == 'bn' else 'No journal entries found.'
+            story.append(Spacer(1, 20))
+            story.append(Paragraph(no_data_msg, self.styles['Normal']))
+        else:
+            # Add summary information
+            story.append(Spacer(1, 10))
+            summary_text = f"মোট এন্ট্রি: {len(entries)}" if language == 'bn' else f"Total Entries: {len(entries)}"
+            story.append(Paragraph(summary_text, self.styles['Normal']))
+            story.append(Spacer(1, 15))
+
+            # Process each journal entry separately for better readability
+            for idx, entry in enumerate(entries):
+                if idx > 0:
+                    story.append(Spacer(1, 15))  # Space between entries
+
+                # Entry header with date and description
+                entry_date = entry.get('date', entry.get('timestamp', ''))
+                if entry_date:
+                    try:
+                        if hasattr(entry_date, 'strftime'):
+                            formatted_date = entry_date.strftime('%B %d, %Y')
+                        elif isinstance(entry_date, str) and 'T' in entry_date:
+                            date_obj = datetime.fromisoformat(entry_date.replace('Z', '+00:00'))
+                            formatted_date = date_obj.strftime('%B %d, %Y')
+                        else:
+                            formatted_date = entry_date
+                    except:
+                        formatted_date = entry_date[:10] if len(str(entry_date)) >= 10 else str(entry_date)
+                else:
+                    formatted_date = 'N/A'
+
+                # Get description from various possible fields
+                description = (entry.get('narration') or
+                             entry.get('naturalLanguage') or
+                             entry.get('description') or
+                             'No description available')
+
+                # Entry title
+                entry_title = f"জার্নাল এন্ট্রি #{idx + 1}" if language == 'bn' else f"Journal Entry #{idx + 1}"
+                story.append(Paragraph(f"<b>{entry_title}</b>", self.styles['Heading3']))
+
+                # Date and description
+                date_label = "তারিখ:" if language == 'bn' else "Date:"
+                desc_label = "বিবরণ:" if language == 'bn' else "Description:"
+
+                story.append(Paragraph(f"<b>{date_label}</b> {formatted_date}", self.styles['Normal']))
+                story.append(Paragraph(f"<b>{desc_label}</b> {description}", self.styles['Normal']))
+                story.append(Spacer(1, 10))
+
+                # Table headers for this entry
+                if language == 'bn':
+                    headers = ['অ্যাকাউন্ট', 'ডেবিট', 'ক্রেডিট']
+                else:
+                    headers = ['Account', 'Debit', 'Credit']
+
+                table_data = [headers]
+                total_debit = 0
+                total_credit = 0
+
+                # Add account entries
+                for acc_entry in entry.get('entries', []):
+                    # Try different field names for account
+                    account_name = (acc_entry.get('account') or
+                                  acc_entry.get('accountName') or
+                                  'Unknown Account')
+
+                    debit = float(acc_entry.get('debit', 0))
+                    credit = float(acc_entry.get('credit', 0))
+
+                    total_debit += debit
+                    total_credit += credit
+
+                    table_data.append([
+                        account_name,
+                        f"${debit:.2f}" if debit > 0 else "—",
+                        f"${credit:.2f}" if credit > 0 else "—"
+                    ])
+
+                # Add totals row
+                total_label = "মোট" if language == 'bn' else "Total"
+                table_data.append([
+                    f"<b>{total_label}</b>",
+                    f"<b>${total_debit:.2f}</b>",
+                    f"<b>${total_credit:.2f}</b>"
+                ])
+
+                # Create table with enhanced styling
+                table = Table(table_data, colWidths=[3.5*inch, 1.5*inch, 1.5*inch])
+                table.setStyle(TableStyle([
+                    # Header styling
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 11),
+                    ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+
+                    # Body styling
+                    ('FONTNAME', (0, 1), (-1, -2), 'Helvetica'),
+                    ('FONTSIZE', (0, 1), (-1, -2), 10),
+                    ('ALIGN', (0, 1), (0, -1), 'LEFT'),  # Account names left aligned
+                    ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),  # Numbers right aligned
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+
+                    # Totals row styling
+                    ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#f8fafc')),
+                    ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, -1), (-1, -1), 10),
+                    ('LINEABOVE', (0, -1), (-1, -1), 2, colors.HexColor('#3b82f6')),
+
+                    # Grid and borders
+                    ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e2e8f0')),
+                    ('BOX', (0, 0), (-1, -1), 2, colors.HexColor('#3b82f6')),
+
+                    # Alternating row colors for better readability
+                    ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+                ]))
+
+                story.append(table)
+
+        # Build PDF
+        doc.build(story, onFirstPage=self.create_footer, onLaterPages=self.create_footer)
+        buffer.seek(0)
+        return buffer
+
+    def _add_report_metadata(self, entries, language='en'):
+        """Add comprehensive report metadata"""
+        story = []
+
+        # Report generation info
+        metadata_title = "Report Information" if language == 'en' else "রিপোর্ট তথ্য"
+        story.append(Paragraph(metadata_title, self.styles['Heading2']))
+
+        metadata_data = [
+            ['Generated On:', datetime.now().strftime('%Y-%m-%d %H:%M:%S')],
+            ['Total Entries:', str(len(entries))],
+            ['Date Range:', self._get_date_range(entries)],
+            ['Report Type:', 'Comprehensive Journal Report'],
+            ['Language:', 'English' if language == 'en' else 'Bengali']
+        ]
+
+        if language == 'bn':
+            metadata_data = [
+                ['তৈরি হয়েছে:', datetime.now().strftime('%Y-%m-%d %H:%M:%S')],
+                ['মোট এন্ট্রি:', str(len(entries))],
+                ['তারিখ পরিসীমা:', self._get_date_range(entries)],
+                ['রিপোর্ট ধরন:', 'সম্পূর্ণ জার্নাল রিপোর্ট'],
+                ['ভাষা:', 'বাংলা']
+            ]
+
+        metadata_table = Table(metadata_data, colWidths=[2*inch, 3*inch])
+        metadata_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.black),
+            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.white),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black)
+        ]))
+
+        story.append(metadata_table)
+        story.append(Spacer(1, 20))
+        return story
+
+    def _get_date_range(self, entries):
+        """Get date range from entries"""
+        if not entries:
+            return 'No entries'
+
+        dates = [entry.get('date', '') for entry in entries if entry.get('date')]
+        if not dates:
+            return 'No dates available'
+
+        min_date = min(dates)
+        max_date = max(dates)
+
+        if min_date == max_date:
+            return min_date
+        else:
+            return f"{min_date} to {max_date}"
+
+# Global instance
+pdf_generator = PDFGenerator()
